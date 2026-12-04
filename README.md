@@ -196,7 +196,16 @@ Actual dashboard screenshots have not been bundled because browser rendering cou
 The dashboard defaults to 3,000 transactions for faster startup and offers a 50,000-transaction option. Evaluation JSON records partition sizes, feature names, model parameters, selected threshold, metrics and a dataset fingerprint.
 
 Any reported metrics are specific to the synthetic data generator and seed. They must not be described as real-world fraud detection accuracy or cross-dataset generalization. IEEE-CIS evaluation is not included unless a compatible external dataset and mapping are separately supplied and evaluated.
+### Network intelligence example
 
+Using the default 3,000-transaction synthetic dataset, FraudLens identified:
+
+- **3 shared-device candidates**
+- **0 shared high-risk merchant candidates**
+- **3 total investigation candidates**
+- **Highest network risk score:** 25.1/100
+
+A shared-device candidate is a device associated with at least 2 distinct customers and 3 unique transactions. These connections are investigation leads, not proof of fraud.
 ## Limitations
 
 - Synthetic labels are generated from synthetic behavioural signals.
