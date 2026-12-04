@@ -201,7 +201,19 @@ A sample report generated from the synthetic demonstration dataset is included a
 ## Screenshots
 
 Actual dashboard screenshots have not been bundled because browser rendering could not be verified in the build environment (Streamlit was unavailable there). Capture the Overview, Investigations, Network view and Reports & model tabs after running the app locally, and add the verified images to a `screenshots/` folder before publishing the repository.
+## Screenshots
 
+### Dashboard Overview
+![FraudLens Dashboard](screenshots/dashboard.png)
+
+### SHAP Explainability
+![SHAP Analysis](screenshots/shap-analysis.png)
+
+### Network Intelligence
+![Network Analysis](screenshots/network-analysis.png)
+
+### Investigation Workbench
+![Investigation Workbench](screenshots/investigation-workbench.png)
 ## Model and data methodology
 
 - Synthetic data is generated with a reproducible random seed and a fixed demonstration `as_of` date.
