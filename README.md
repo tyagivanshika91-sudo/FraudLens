@@ -47,7 +47,29 @@ Precision helps estimate how many alerts are relevant and therefore the potentia
 - New-device activity.
 - Unusual amount relative to customer reference amount.
 - Geographic distance and late-night activity.
-- Explainable behavioural profile and reasons.
+- Explainable behavioural profile and reasons.### Model evaluation results
+
+**Primary evaluation — 3,000 synthetic transactions**
+
+| Metric | Test score |
+|---|---:|
+| Precision | 84.62% |
+| Recall | 55.00% |
+| F1-score | 66.67% |
+| Average Precision (PR-AUC summary) | 58.36% |
+| ROC-AUC | 85.05% |
+
+**Larger-scale experiment — 50,000 synthetic transactions**
+
+| Metric | Test score |
+|---|---:|
+| Precision | 74.03% |
+| Recall | 37.13% |
+| F1-score | 49.46% |
+| Average Precision (PR-AUC summary) | 35.88% |
+| ROC-AUC | 74.69% |
+
+**Note:** These metrics are based on synthetic demonstration labels and do not represent real-world fraud detection performance. The two experiments use separate generated datasets.
 
 ### 5. Network intelligence
 - Shared-device candidates require at least 2 distinct customers and 3 associated transactions.
