@@ -6,7 +6,11 @@ import numpy as np
 import pandas as pd
 
 
-def generate_transactions(n: int = 4000, seed: int = 42) -> pd.DataFrame:
+def generate_transactions(
+    n: int = 4000,
+    seed: int = 42,
+    as_of: str | pd.Timestamp = "2026-12-04",
+) -> pd.DataFrame:
     """Generate plausible synthetic transactions and a synthetic training label."""
     if n < 100:
         raise ValueError("n must be at least 100 to support a useful chronological split.")
@@ -19,7 +23,7 @@ def generate_transactions(n: int = 4000, seed: int = 42) -> pd.DataFrame:
     customer_index = rng.integers(0, customer_count, n)
     merchant_index = rng.integers(0, merchant_count, n)
 
-    end = pd.Timestamp.now(tz="UTC").floor("D")
+    end = pd.Timestamp(as_of, tz="UTC").floor("D") if pd.Timestamp(as_of).tzinfo is None else pd.Timestamp(as_of).tz_convert("UTC").floor("D")
     timestamps = end - pd.to_timedelta(rng.integers(0, 90 * 24 * 60, n), unit="m")
     hour = pd.DatetimeIndex(timestamps).hour.to_numpy(copy=True)
     amount = np.round(rng.lognormal(mean=3.45, sigma=1.05, size=n), 2)
@@ -39,7 +43,23 @@ def generate_transactions(n: int = 4000, seed: int = 42) -> pd.DataFrame:
     )
     channel = rng.choice(["card_present", "ecommerce", "mobile"], n, p=[0.36, 0.43, 0.21])
     country = rng.choice(["US", "GB", "CA", "DE", "FR", "SG"], n, p=[0.55, 0.12, 0.1, 0.08, 0.08, 0.07])
-    device_ids = np.array([f"D{value:05d}" for value in rng.integers(0, max(100, n // 3), n)])
+    # Most devices belong to one customer. A small, reproducible cohort uses
+    # explicitly shared devices so network candidates are meaningful rather
+    # than an artefact of assigning every transaction a random device.
+    device_ids = np.array([f"D{value:05d}" for value in customer_index], dtype=object)
+    secondary_device_mask = rng.random(n) < 0.08
+    device_ids[secondary_device_mask] = np.array(
+        [f"D{customer_count + value:05d}" for value in customer_index[secondary_device_mask]],
+        dtype=object,
+    )
+    shared_device_transaction_count = max(15, n // 200)
+    shared_device_pool_size = max(5, n // 1000)
+    shared_indices = rng.choice(n, size=min(shared_device_transaction_count, n), replace=False)
+    shared_device_choices = rng.integers(0, shared_device_pool_size, len(shared_indices))
+    device_ids[shared_indices] = np.array(
+        [f"D{2 * customer_count + value:05d}" for value in shared_device_choices],
+        dtype=object,
+    )
 
     # Demo cohorts combine observable signals; they are synthetic scenarios, not real cases.
     scenario_count = max(2, int(round(n * 0.015)))
@@ -105,10 +125,18 @@ def generate_transactions(n: int = 4000, seed: int = 42) -> pd.DataFrame:
         highest_risk = np.argsort(fraud_probability)[-max(4, n // 500):]
         synthetic_label[highest_risk] = 1
     chronological_order = np.argsort(pd.DatetimeIndex(timestamps).asi8)
-    split_at = int(n * 0.8)
-    for partition in (chronological_order[:split_at], chronological_order[split_at:]):
+    train_end = int(n * 0.6)
+    validation_end = int(n * 0.8)
+    chronological_partitions = (
+        chronological_order[:train_end],
+        chronological_order[train_end:validation_end],
+        chronological_order[validation_end:],
+    )
+    for partition in chronological_partitions:
         if not synthetic_label[partition].any():
             synthetic_label[partition[np.argmax(fraud_probability[partition])]] = 1
+        if synthetic_label[partition].all():
+            synthetic_label[partition[np.argmin(fraud_probability[partition])]] = 0
 
     frame = pd.DataFrame(
         {

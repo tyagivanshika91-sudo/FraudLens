@@ -40,6 +40,17 @@ def connect(db_path: str | Path = DEFAULT_DB_PATH) -> sqlite3.Connection:
         );
         """
     )
+    # Additive migration: preserve existing case records while introducing
+    # a separate analyst conclusion field for report sign-off.
+    investigation_columns = {
+        row["name"]
+        for row in connection.execute("PRAGMA table_info(investigations)").fetchall()
+    }
+    if "analyst_conclusion" not in investigation_columns:
+        connection.execute(
+            "ALTER TABLE investigations ADD COLUMN analyst_conclusion TEXT NOT NULL DEFAULT ''"
+        )
+        connection.commit()
     return connection
 
 
@@ -90,6 +101,7 @@ def update_investigation(
     status: str,
     analyst_notes: str,
     db_path: str | Path = DEFAULT_DB_PATH,
+    analyst_conclusion: str = "",
 ) -> None:
     allowed = {"Unreviewed", "Under review", "Escalated", "Closed - no action"}
     if status not in allowed:
@@ -98,10 +110,11 @@ def update_investigation(
     try:
         cursor = connection.execute(
             """
-            UPDATE investigations SET status=?, analyst_notes=?, updated_at=CURRENT_TIMESTAMP
+            UPDATE investigations
+            SET status=?, analyst_notes=?, analyst_conclusion=?, updated_at=CURRENT_TIMESTAMP
             WHERE transaction_id=?
             """,
-            (status, analyst_notes.strip(), transaction_id),
+            (status, analyst_notes.strip(), analyst_conclusion.strip(), transaction_id),
         )
         if cursor.rowcount == 0:
             raise KeyError(f"No investigation exists for transaction {transaction_id}.")
@@ -117,7 +130,8 @@ def load_investigations(db_path: str | Path = DEFAULT_DB_PATH) -> pd.DataFrame:
             """
             SELECT t.transaction_id, t.timestamp, t.customer_id, t.merchant_id,
                    t.amount, t.currency, t.risk_score, t.model_score, t.rule_score,
-                   t.risk_band, i.status, i.analyst_notes, i.updated_at, t.payload_json
+                   t.risk_band, i.status, i.analyst_notes, i.analyst_conclusion,
+                   i.updated_at, t.payload_json
             FROM transactions t JOIN investigations i USING(transaction_id)
             ORDER BY t.risk_score DESC
             """,

@@ -1,13 +1,16 @@
-﻿"""FraudLens Streamlit application."""
+"""FraudLens Streamlit application."""
 
 from __future__ import annotations
 
+import hashlib
 import pandas as pd
+from sklearn.metrics import precision_recall_curve
 import plotly.express as px
 import plotly.graph_objects as go
 import streamlit as st
 from fraudlens.analytics import (
     entity_risk,
+    connected_component_summary,
     fallback_relationship_layout,
     fraud_ring_candidates,
     relationship_graph,
@@ -24,16 +27,21 @@ from fraudlens.detection import (
     score_transactions,
     train_detector,
 )
-from fraudlens.explainability import explain_transaction
+from fraudlens.explainability import explain_global, explain_transaction
 from fraudlens.integrations import investigation_summary
 from fraudlens.reports import (
     csv_bytes,
     pdf_bytes,
     investigation_pdf_bytes,
+    evaluation_json_bytes,
+    save_evaluation_json,
 )
 
 
-st.set_page_config(page_title="FraudLens | Risk Intelligence", page_icon="â—ˆ", layout="wide")
+st.set_page_config(page_title="FraudLens | Risk Intelligence", page_icon="◈", layout="wide")
+
+theme_mode = st.sidebar.selectbox("Appearance", ["Dark", "Light"], index=0)
+plotly_template = "plotly_white" if theme_mode == "Light" else "plotly_dark"
 
 st.markdown(
     """
@@ -59,10 +67,33 @@ st.markdown(
     unsafe_allow_html=True,
 )
 
+if theme_mode == "Light":
+    st.markdown(
+        """
+        <style>
+        .stApp { background:#f5f7fb !important; color:#172033 !important; }
+        h1,h2,h3,h4 { color:#172033 !important; }
+        p,label,span { color:inherit; }
+        [data-testid="stSidebar"] { background:#edf1f7 !important; border-right:1px solid #d8e0ec; }
+        [data-testid="stMetric"] { background:#ffffff !important; border:1px solid #d8e0ec !important; }
+        [data-testid="stMetricLabel"] { color:#526078 !important; }
+        [data-testid="stMetricValue"] { color:#172033 !important; }
+        .hero { background:#ffffff !important; border-color:#d8e0ec !important; }
+        .hero h1 { color:#172033 !important; }
+        .hero p,.disclaimer { color:#526078 !important; }
+        .disclaimer { background:#edf1f7 !important; }
+        .stTabs [data-baseweb="tab"] { background:#edf1f7 !important; color:#526078 !important; }
+        .stTabs [aria-selected="true"] { color:#075985 !important; border-bottom-color:#0284c7 !important; }
+        div[data-testid="stDataFrame"] { border-color:#d8e0ec !important; }
+        </style>
+        """,
+        unsafe_allow_html=True,
+    )
+
 
 @st.cache_data(show_spinner=False)
-def _data() -> pd.DataFrame:
-    return generate_transactions(n=3000, seed=42)
+def _data(sample_size: int) -> pd.DataFrame:
+    return generate_transactions(n=sample_size, seed=42)
 
 
 @st.cache_resource(show_spinner="Training the local risk model...")
@@ -70,21 +101,47 @@ def _detector(data: pd.DataFrame):
     return train_detector(data)
 
 
+@st.cache_data(show_spinner="Calculating global SHAP importance...")
+def _global_explanation(data: pd.DataFrame, sample_size: int = 100, seed: int = 42):
+    return explain_global(
+        _detector(data),
+        data,
+        max_samples=sample_size,
+        top_n=8,
+        random_state=seed,
+    )
+
+
 with st.sidebar:
-    st.markdown("## â—ˆ FraudLens")
+    st.markdown("## FraudLens")
     st.caption("FINANCIAL RISK INTELLIGENCE")
     st.markdown("---")
     st.markdown("**Workspace**")
-    st.markdown("`LOCAL MODE` Â· SQLite")
+    st.markdown("`LOCAL MODE` · SQLite")
+    dataset_size = st.selectbox(
+        "Synthetic dataset size",
+        options=[3000, 50000],
+        index=0,
+        format_func=lambda value: f"{value:,} transactions",
+        help="The 50K option is a larger synthetic demonstration sample.",
+    )
     st.markdown("**Dataset**")
-    st.markdown("3,000 synthetic transactions")
+    st.markdown(f"{dataset_size:,} reproducible synthetic transactions")
     st.markdown("**Model**")
-    st.markdown("Random Forest Â· chronological holdout")
+    st.markdown("Random Forest · chronological train / validation / test")
     st.markdown("---")
     st.caption("Optional cloud and Gemini connections are inactive unless configured.")
 
-data = _data()
+data = _data(dataset_size)
 detector = _detector(data)
+dataset_fingerprint = hashlib.sha256(
+    pd.util.hash_pandas_object(data, index=True).values.tobytes()
+).hexdigest()
+evaluation_artifact_path = save_evaluation_json(
+    detector,
+    dataset_rows=len(data),
+    dataset_fingerprint=dataset_fingerprint,
+)
 scored = score_transactions(data, detector)
 persist_transactions(scored, DEFAULT_DB_PATH)
 scored["risk_band"] = calculate_risk_band(scored["risk_score"])
@@ -92,15 +149,15 @@ scored["risk_band"] = calculate_risk_band(scored["risk_score"])
 st.markdown(
     """
     <div class="hero">
-      <div class="eyebrow">â—ˆ Intelligence workspace Â· Local-first</div>
+      <div class="eyebrow">◈ Intelligence workspace · Local-first</div>
       <h1 style="margin:5px 0 0;font-size:34px">Fraud detection, with context.</h1>
-      <p>Prioritize unusual activity, investigate relationships, and document decisions â€” without treating a model score as a verdict.</p>
+      <p>Prioritize unusual activity, investigate relationships, and document decisions — without treating a model score as a verdict.</p>
     </div>
     """,
     unsafe_allow_html=True,
 )
 st.markdown(
-    '<div class="disclaimer">âš  Synthetic demo data only. Risk bands are review-priority indicators, not confirmed fraud determinations. Investigation status is tracked separately.</div>',
+    '<div class="disclaimer">⚠  Synthetic demo data only. Risk bands are review-priority indicators, not confirmed fraud determinations. Investigation status is tracked separately.</div>',
     unsafe_allow_html=True,
 )
 st.write("")
@@ -142,7 +199,7 @@ if "live_batch_number" not in st.session_state:
 with live_tab:
     st.subheader("Real-Time Fraud Monitoring")
     st.caption(
-        "Simulated transaction stream Â· Random Forest + rule-based screening"
+        "Simulated transaction stream · Random Forest + rule-based screening"
     )
 
     st.info(
@@ -288,7 +345,7 @@ with live_tab:
 
         if st.session_state.live_monitoring:
             st.caption(
-                "Monitoring active Â· New batch approximately every 5 seconds."
+                "Monitoring active · New batch approximately every 5 seconds."
             )
         else:
             st.caption("Monitoring stopped. Previously received transactions remain visible.")
@@ -332,7 +389,7 @@ with overview_tab:
             title="Daily transaction risk trends",
         )
         fig.update_layout(
-            template="plotly_dark",
+            template=plotly_template,
             paper_bgcolor="rgba(0,0,0,0)",
             plot_bgcolor="rgba(0,0,0,0)",
             height=350,
@@ -363,7 +420,7 @@ with overview_tab:
             title="Overall risk distribution",
         )
         fig.update_layout(
-            template="plotly_dark",
+            template=plotly_template,
             paper_bgcolor="rgba(0,0,0,0)",
             height=350,
             font_color="#aab8cf",
@@ -608,7 +665,7 @@ with case_tab:
                     )
 
                     fig_explanation.update_layout(
-                        template="plotly_dark",
+                        template=plotly_template,
                         height=350,
                         showlegend=False,
                         coloraxis_showscale=False,
@@ -623,8 +680,9 @@ with case_tab:
                     )
                 else:
                     st.info(
-                        "Global model feature importance is shown "
-                        "below. It is not a local SHAP explanation."
+                        "This is a global model feature-importance fallback, "
+                        "not a local SHAP explanation. Global explainability "
+                        "details are available in Reports & model."
                     )
 
                 st.dataframe(
@@ -633,6 +691,9 @@ with case_tab:
                     use_container_width=True,
                 )
 
+            st.caption(
+                f"Model fraud probability: {explanation.get('prediction_value', 0.0):.1%}"
+            )
             if explanation.get("note"):
                 st.caption(explanation["note"])
 
@@ -730,7 +791,7 @@ with case_tab:
             )
 
             timeline_fig.update_layout(
-                template="plotly_dark",
+                template=plotly_template,
                 height=420,
                 margin=dict(l=15, r=15, t=50, b=15)
             )
@@ -797,6 +858,12 @@ with case_tab:
                 value=current["analyst_notes"],
                 max_chars=2000,
             )
+            conclusion = st.text_area(
+                "Analyst conclusion",
+                value=current.get("analyst_conclusion", ""),
+                max_chars=2000,
+                help="Record the analyst's own conclusion. Do not treat model output as a verdict.",
+            )
 
             submitted = st.form_submit_button(
                 "Save investigation"
@@ -808,6 +875,7 @@ with case_tab:
                 status,
                 notes,
                 DEFAULT_DB_PATH,
+                conclusion,
             )
             st.success("Investigation record saved.")
             st.rerun()
@@ -822,9 +890,50 @@ with case_tab:
                 explanation,
             )
 
+            related_network_evidence = []
+            device_id = str(selected.get("device_id", "")).strip()
+            if device_id and device_id.lower() != "nan":
+                device_rows = scored[
+                    scored["device_id"].astype(str) == device_id
+                ]
+                device_customers = device_rows["customer_id"].astype(str).nunique()
+                if device_customers >= 2 and device_rows["transaction_id"].nunique() >= 3:
+                    related_network_evidence.append(
+                        f"Device {device_id} is associated with "
+                        f"{device_customers} customers across "
+                        f"{device_rows['transaction_id'].nunique()} transactions "
+                        "in this synthetic dataset."
+                    )
+
+            merchant_id = str(selected.get("merchant_id", ""))
+            merchant_leads = shared_merchant_patterns(scored)
+            matching_merchant = merchant_leads[
+                merchant_leads["merchant_id"].astype(str) == merchant_id
+            ] if not merchant_leads.empty else merchant_leads
+            if not matching_merchant.empty:
+                merchant_row = matching_merchant.iloc[0]
+                related_network_evidence.append(
+                    f"Merchant {merchant_id} has "
+                    f"{int(merchant_row['transaction_count'])} qualifying high-risk "
+                    f"transactions across {int(merchant_row['customer_count'])} customers."
+                )
+
+            if not related_network_evidence:
+                related_network_evidence.append(
+                    "No qualifying shared-device or shared-high-risk-merchant "
+                    "relationship was identified for this transaction using "
+                    "the default demonstration thresholds."
+                )
+
             pdf_data = investigation_pdf_bytes(
                 summary,
                 title="FraudLens Investigation Evidence Report",
+                transaction=selected,
+                explanation=explanation,
+                network_evidence=related_network_evidence,
+                investigation_id=str(selected_id),
+                analyst_notes=str(current.get("analyst_notes", "")),
+                analyst_conclusion=str(current.get("analyst_conclusion", "")),
             )
 
             st.session_state["investigation_report_text"] = summary
@@ -886,10 +995,10 @@ with entities_tab:
         color="average_risk",
         hover_name=entity_column,
         color_continuous_scale=["#38bdf8", "#a78bfa", "#fb7185"],
-        title=f"{entity_choice} Â· activity vs. average risk signal",
+        title=f"{entity_choice} · activity vs. average risk signal",
     )
     fig.update_layout(
-        template="plotly_dark",
+        template=plotly_template,
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
         font_color="#aab8cf",
@@ -985,7 +1094,7 @@ with entities_tab:
                     },
                 )
                 amount_fig.update_layout(
-                    template="plotly_dark",
+                    template=plotly_template,
                     paper_bgcolor="rgba(0,0,0,0)",
                     plot_bgcolor="rgba(0,0,0,0)",
                     font_color="#aab8cf",
@@ -1005,7 +1114,7 @@ with entities_tab:
                     },
                 )
                 risk_fig.update_layout(
-                    template="plotly_dark",
+                    template=plotly_template,
                     paper_bgcolor="rgba(0,0,0,0)",
                     plot_bgcolor="rgba(0,0,0,0)",
                     font_color="#aab8cf",
@@ -1037,7 +1146,7 @@ with entities_tab:
                 },
             )
             frequency_fig.update_layout(
-                template="plotly_dark",
+                template=plotly_template,
                 paper_bgcolor="rgba(0,0,0,0)",
                 plot_bgcolor="rgba(0,0,0,0)",
                 font_color="#aab8cf",
@@ -1060,7 +1169,7 @@ with entities_tab:
                 f"${average_amount:,.2f}",
             )
             indicator_cols[2].metric(
-                "Transactions â‰¥ 2Ã— median",
+                "Transactions ≥ 2× median",
                 above_baseline,
             )
 
@@ -1107,10 +1216,42 @@ with network_tab:
         "for further investigation."
     )
 
-    # Generate network intelligence
-    device_patterns = shared_device_patterns(scored)
-    merchant_patterns = shared_merchant_patterns(scored)
-    ring_candidates = fraud_ring_candidates(scored)
+    # Analyst-configurable relationship thresholds
+    threshold_cols = st.columns(4)
+    device_min_customers = threshold_cols[0].number_input(
+        "Minimum device customers", min_value=2, max_value=20, value=2, step=1
+    )
+    device_min_transactions = threshold_cols[1].number_input(
+        "Minimum device transactions", min_value=3, max_value=100, value=3, step=1
+    )
+    merchant_risk_threshold = threshold_cols[2].slider(
+        "Merchant risk threshold", min_value=50, max_value=100, value=70, step=5
+    )
+    merchant_min_transactions = threshold_cols[3].number_input(
+        "Minimum high-risk merchant transactions",
+        min_value=3, max_value=100, value=3, step=1,
+    )
+
+    # Generate network intelligence using the same configured thresholds.
+    device_patterns = shared_device_patterns(
+        scored,
+        min_customers=int(device_min_customers),
+        min_transactions=int(device_min_transactions),
+    )
+    merchant_patterns = shared_merchant_patterns(
+        scored,
+        risk_threshold=float(merchant_risk_threshold),
+        min_customers=2,
+        min_transactions=int(merchant_min_transactions),
+    )
+    ring_candidates = fraud_ring_candidates(
+        scored,
+        device_min_customers=int(device_min_customers),
+        device_min_transactions=int(device_min_transactions),
+        merchant_risk_threshold=float(merchant_risk_threshold),
+        merchant_min_customers=2,
+        merchant_min_transactions=int(merchant_min_transactions),
+    )
 
     # Network risk overview
     highest_network_risk = (
@@ -1202,7 +1343,7 @@ with network_tab:
                 "entity_id": "Connected Entity",
                 "pattern": "Pattern Type",
             },
-            template="plotly_dark",
+            template=plotly_template,
         )
 
         fig_candidates.update_layout(
@@ -1252,7 +1393,12 @@ with network_tab:
     try:
         import networkx as nx
 
-        graph = relationship_graph(scored, limit=graph_limit)
+        graph = relationship_graph(
+            scored,
+            limit=graph_limit,
+            device_min_customers=int(device_min_customers),
+            device_min_transactions=int(device_min_transactions),
+        )
         positions = nx.spring_layout(
             graph,
             seed=42,
@@ -1270,9 +1416,31 @@ with network_tab:
         positions, edges, node_kinds = fallback_relationship_layout(
             scored,
             limit=graph_limit,
+            device_min_customers=int(device_min_customers),
+            device_min_transactions=int(device_min_transactions),
         )
         nodes = list(node_kinds.items())
         layout_name = "Built-in layout"
+
+    component_summary = connected_component_summary(
+        edges,
+        [node for node, _kind in nodes],
+    )
+    component_left, component_right = st.columns([1, 2])
+    component_left.metric("Connected components", len(component_summary))
+    component_left.metric(
+        "Largest component",
+        int(component_summary.iloc[0]["node_count"]) if not component_summary.empty else 0,
+    )
+    with component_right:
+        if component_summary.empty:
+            st.info("No connected components are available for the current graph.")
+        else:
+            st.dataframe(
+                component_summary.head(8),
+                hide_index=True,
+                use_container_width=True,
+            )
 
     # Draw relationship connections
     edge_x, edge_y = [], []
@@ -1296,17 +1464,21 @@ with network_tab:
         showlegend=False,
     )
 
-    # Separate customer and merchant nodes
+    # Separate customer, device and merchant nodes
     customer_x, customer_y, customer_text = [], [], []
+    device_x, device_y, device_text = [], [], []
     merchant_x, merchant_y, merchant_text = [], [], []
 
     for node, kind in nodes:
         x, y = positions[node]
-
         if kind == "customer":
             customer_x.append(x)
             customer_y.append(y)
             customer_text.append(node)
+        elif kind == "device":
+            device_x.append(x)
+            device_y.append(y)
+            device_text.append(node)
         else:
             merchant_x.append(x)
             merchant_y.append(y)
@@ -1340,10 +1512,26 @@ with network_tab:
         ),
     )
 
+    device_trace = go.Scatter(
+        x=device_x,
+        y=device_y,
+        mode="markers",
+        name="Devices",
+        text=device_text,
+        hovertemplate="<b>%{text}</b><extra>Shared device</extra>",
+        marker=dict(
+            size=11,
+            color="#fbbf24",
+            symbol="diamond",
+            line=dict(width=1.5, color="#fef3c7"),
+        ),
+    )
+
     fig = go.Figure(
         data=[
             edge_trace,
             customer_trace,
+            device_trace,
             merchant_trace,
         ]
     )
@@ -1351,12 +1539,12 @@ with network_tab:
     fig.update_layout(
         title=dict(
             text=(
-                f"Customer-Merchant Network | "
+                f"Customer-Device-Merchant Network | "
                 f"Top {graph_limit} Risk Connections"
             ),
             font=dict(size=18),
         ),
-        template="plotly_dark",
+        template=plotly_template,
         paper_bgcolor="rgba(0,0,0,0)",
         plot_bgcolor="rgba(0,0,0,0)",
         height=680,
@@ -1393,8 +1581,11 @@ with network_tab:
     )
 
     st.caption(
-        f"Displaying up to {graph_limit} highest-risk transaction connections "
-        f"using {layout_name}. Hover over nodes to view entity IDs."
+        f"Displaying up to {graph_limit} highest-risk customer-merchant links "
+        f"plus qualifying shared-device links using {layout_name}. "
+        f"Configured device minimum: {device_min_customers} customers and "
+        f"{device_min_transactions} transactions. Network risk is a heuristic "
+        "review-priority score, not a fraud probability."
     )
 
     st.markdown(
@@ -1420,7 +1611,7 @@ with reports_tab:
 
     with export_left:
         st.download_button(
-            "Download CSV Â· top 250",
+            "Download CSV · top 250",
             data=csv_data,
             file_name="fraudlens_review_queue.csv",
             mime="text/csv",
@@ -1429,7 +1620,7 @@ with reports_tab:
 
     with export_right:
         st.download_button(
-            "Download PDF Â· top 35",
+            "Download PDF · top 35",
             data=pdf_data,
             file_name="fraudlens_investigation_report.pdf",
             mime="application/pdf",
@@ -1437,77 +1628,90 @@ with reports_tab:
         )
 
     st.divider()
-    st.subheader("Model performance")
-    st.subheader("Fraud Alert Threshold")
-
-    threshold = st.slider(
-        "Select probability threshold",
-        min_value=0.10,
-        max_value=0.90,
-        value=0.50,
-        step=0.05,
-        help="Higher thresholds generally reduce alerts but may miss more fraud cases.",
+    st.subheader("Global model explainability")
+    global_explanation = _global_explanation(data, sample_size=100, seed=42)
+    st.caption(
+        f"{global_explanation['method']} · "
+        f"{global_explanation.get('sample_rows', 0):,} reproducible sample rows"
     )
+    global_importance = global_explanation.get("importance", pd.DataFrame())
+    if global_importance.empty:
+        st.info("Global explainability is unavailable for this model sample.")
+    else:
+        global_fig = px.bar(
+            global_importance.sort_values("importance"),
+            x="importance",
+            y="feature",
+            orientation="h",
+            title="Global feature importance",
+            labels={
+                "importance": global_explanation.get("value_label", "Feature importance"),
+                "feature": "Feature",
+            },
+            template=plotly_template,
+        )
+        global_fig.update_layout(height=390, margin=dict(l=10, r=10, t=45, b=10))
+        st.plotly_chart(global_fig, use_container_width=True)
+        st.dataframe(global_importance, hide_index=True, use_container_width=True)
+    st.caption(global_explanation.get("note", ""))
 
+    st.subheader("Model performance and validation")
+
+    st.markdown("#### Validation threshold exploration")
+    st.caption(
+        "The decision threshold is selected using the chronological validation "
+        "partition. This control explores validation metrics only; the final test "
+        "partition remains untouched for unbiased reporting."
+    )
+    threshold = st.slider(
+        "Explore probability threshold on validation data",
+        min_value=0.01,
+        max_value=0.99,
+        value=float(min(0.99, max(0.01, detector.selected_threshold))),
+        step=0.01,
+        help="This slider evaluates the validation partition, not the final test set.",
+    )
     threshold_metrics = evaluate_threshold(
-        detector.y_test,
-        detector.probabilities,
+        detector.y_validation,
+        detector.validation_probabilities,
         threshold,
     )
 
-    threshold_left, threshold_right = st.columns(2)
+    validation_cols = st.columns(4)
+    validation_cols[0].metric("Validation precision", f"{threshold_metrics['precision']:.3f}")
+    validation_cols[1].metric("Validation recall", f"{threshold_metrics['recall']:.3f}")
+    validation_cols[2].metric("Validation F1", f"{threshold_metrics['f1_score']:.3f}")
+    validation_cols[3].metric("Explored threshold", f"{threshold:.2f}")
 
-    with threshold_left:
-        st.metric("Precision", f"{threshold_metrics['precision']:.3f}")
-        st.metric("Recall", f"{threshold_metrics['recall']:.3f}")
-        st.metric("F1 Score", f"{threshold_metrics['f1_score']:.3f}")
-
-    with threshold_right:
-        st.metric("Specificity", f"{threshold_metrics['specificity']:.3f}")
-        st.metric("False Alarms", threshold_metrics["false_positives"])
-        st.metric("Missed Fraud Cases", threshold_metrics["false_negatives"])
+    st.markdown("#### Final chronological test results")
+    test_cols = st.columns(5)
+    test_cols[0].metric("PR-AUC / Average precision", f"{detector.metrics['average_precision']:.3f}")
+    test_cols[1].metric("ROC-AUC", f"{detector.metrics['roc_auc']:.3f}")
+    test_cols[2].metric("Fraud precision", f"{detector.metrics['precision']:.3f}")
+    test_cols[3].metric("Fraud recall", f"{detector.metrics['recall']:.3f}")
+    test_cols[4].metric("Fraud F1", f"{detector.metrics['f1_score']:.3f}")
     st.caption(
-        f"Training rows: {detector.train_rows:,} Â· "
-        f"Later holdout rows: {detector.test_rows:,} Â· Synthetic labels only"
+        f"Chronological partitions: {detector.train_rows:,} train · "
+        f"{detector.validation_rows:,} validation · {detector.test_rows:,} test. "
+        f"Final threshold {detector.selected_threshold:.3f} selected on validation "
+        "by maximum F1; final metrics are measured once on the later test partition."
     )
 
-    metric_columns = st.columns(4)
-
-    display_metrics = [
-        ("ROC-AUC", "roc_auc"),
-        ("Average Precision", "average_precision"),
-        ("F1 Score", "f1_at_0_5"),
-        ("Specificity", "specificity_at_0_5"),
-    ]
-
-    for column, (label, key) in zip(metric_columns, display_metrics):
-        column.metric(label, f"{detector.metrics[key]:.3f}")
-
-    st.subheader("Detailed evaluation metrics")
-
-    metric_data = pd.DataFrame([
-        {"Metric": name.replace("_", " ").title(), "Measured value": value}
-        for name, value in detector.metrics.items()
-    ])
-
-    st.dataframe(
-        metric_data,
-        hide_index=True,
-        use_container_width=True,
+    test_threshold_metrics = evaluate_threshold(
+        detector.y_test,
+        detector.probabilities,
+        detector.selected_threshold,
     )
-
-    st.subheader("Confusion Matrix")
-
-    tn = threshold_metrics["true_negatives"]
-    fp = threshold_metrics["false_positives"]
-    fn = threshold_metrics["false_negatives"]
-    tp = threshold_metrics["true_positives"]
+    st.markdown("#### Final test confusion matrix")
+    tn = test_threshold_metrics["true_negatives"]
+    fp = test_threshold_metrics["false_positives"]
+    fn = test_threshold_metrics["false_negatives"]
+    tp = test_threshold_metrics["true_positives"]
     confusion_data = pd.DataFrame(
         [[tn, fp], [fn, tp]],
         index=["Actual Genuine", "Actual Fraud"],
         columns=["Predicted Genuine", "Predicted Fraud"],
     )
-
     fig_confusion = go.Figure(
         data=go.Heatmap(
             z=confusion_data.values,
@@ -1519,20 +1723,57 @@ with reports_tab:
             showscale=True,
         )
     )
-
     fig_confusion.update_layout(
-        template="plotly_dark",
-        height=380,
+        template=plotly_template,
+        height=360,
         margin=dict(l=20, r=20, t=30, b=20),
         xaxis_title="Model prediction",
         yaxis_title="Actual label",
     )
-
     st.plotly_chart(fig_confusion, use_container_width=True)
 
-    st.caption(
-        "Metrics are computed on generated synthetic labels using a chronological "
-        "holdout. They are not production performance claims or evidence of "
-        "real-world fraud detection accuracy."
+    st.markdown("#### Test precision-recall curve")
+    precision_values, recall_values, _ = precision_recall_curve(
+        detector.y_test, detector.probabilities
+    )
+    fig_pr = px.area(
+        x=recall_values,
+        y=precision_values,
+        labels={"x": "Recall", "y": "Precision"},
+        title=f"Precision-recall curve · Average precision {detector.metrics['average_precision']:.3f}",
+    )
+    fig_pr.update_layout(template=plotly_template, height=360)
+    st.plotly_chart(fig_pr, use_container_width=True)
+
+    st.markdown("#### Evaluation details")
+    metric_data = pd.DataFrame([
+        {"Metric": name.replace("_", " ").title(), "Measured value": value}
+        for name, value in detector.metrics.items()
+    ])
+    st.dataframe(metric_data, hide_index=True, use_container_width=True)
+    st.download_button(
+        "Download reproducible evaluation JSON",
+        data=evaluation_json_bytes(
+            detector,
+            dataset_rows=len(data),
+            dataset_fingerprint=dataset_fingerprint,
+        ),
+        file_name="fraudlens_model_evaluation.json",
+        mime="application/json",
+        use_container_width=True,
+    )
+    st.caption(f"Latest evaluation metadata is also saved locally at `{evaluation_artifact_path}`.")
+
+    st.info(
+        "Precision measures how many flagged transactions are labelled fraud; "
+        "higher precision can reduce unnecessary analyst reviews. Recall measures "
+        "how many labelled fraud transactions are caught; higher recall can reduce "
+        "missed cases. The appropriate operating point depends on review capacity "
+        "and the relative cost of false positives and false negatives."
     )
 
+    st.caption(
+        "All results are calculated against synthetic demonstration labels. "
+        "They are not production performance claims or evidence of real-world "
+        "fraud detection accuracy."
+    )

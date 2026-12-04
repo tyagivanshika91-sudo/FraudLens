@@ -1,0 +1,69 @@
+{
+  "data_notice": "Metrics are measured against synthetic demonstration labels. They are not evidence of real-world fraud detection performance.",
+  "dataset_fingerprint_sha256": "a049da77aa340f0c5700fc9c4133e0160a8f95af7ef1deaae796aa6af3d50dc6",
+  "evaluation_design": "Chronological train / validation / test",
+  "features": [
+    "amount",
+    "hour",
+    "amount_ratio",
+    "distance_from_home_km",
+    "new_device",
+    "failed_attempts_24h",
+    "txns_last_24h",
+    "customer_age_days"
+  ],
+  "generated_at_utc": "2026-12-04T17:05:39.676407+00:00",
+  "model": {
+    "class": "RandomForestClassifier",
+    "parameters": {
+      "bootstrap": true,
+      "ccp_alpha": 0.0,
+      "class_weight": "balanced_subsample",
+      "criterion": "gini",
+      "max_depth": null,
+      "max_features": "sqrt",
+      "max_leaf_nodes": null,
+      "max_samples": null,
+      "min_impurity_decrease": 0.0,
+      "min_samples_leaf": 3,
+      "min_samples_split": 2,
+      "min_weight_fraction_leaf": 0.0,
+      "monotonic_cst": null,
+      "n_estimators": 120,
+      "n_jobs": -1,
+      "oob_score": false,
+      "random_state": 42,
+      "verbose": 0,
+      "warm_start": false
+    }
+  },
+  "partitions": {
+    "dataset_rows": 50000,
+    "test_rows": 10000,
+    "train_rows": 30000,
+    "validation_rows": 10000
+  },
+  "project": "FraudLens",
+  "test_metrics": {
+    "average_precision": 0.3587783925799987,
+    "f1_at_0_5": 0.4945770065075922,
+    "f1_score": 0.4945770065075922,
+    "false_negatives": 193.0,
+    "false_positives": 40.0,
+    "precision": 0.7402597402597403,
+    "precision_at_0_5": 0.7402597402597403,
+    "recall": 0.3713355048859935,
+    "recall_at_0_5": 0.3713355048859935,
+    "roc_auc": 0.7469129641559392,
+    "selected_threshold": 0.4293201486444786,
+    "specificity": 0.9958733106365418,
+    "specificity_at_0_5": 0.9958733106365418,
+    "true_negatives": 9653.0,
+    "true_positives": 114.0
+  },
+  "threshold_selection": {
+    "metric": "validation_f1",
+    "selected_threshold": 0.4293201486444786,
+    "selection_partition": "validation"
+  }
+}
