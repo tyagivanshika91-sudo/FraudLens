@@ -195,7 +195,29 @@ Actual dashboard screenshots have not been bundled because browser rendering cou
 
 The dashboard defaults to 3,000 transactions for faster startup and offers a 50,000-transaction option. Evaluation JSON records partition sizes, feature names, model parameters, selected threshold, metrics and a dataset fingerprint.
 
-Any reported metrics are specific to the synthetic data generator and seed. They must not be described as real-world fraud detection accuracy or cross-dataset generalization. IEEE-CIS evaluation is not included unless a compatible external dataset and mapping are separately supplied and evaluated.
+Any reported metrics are specific to the synthetic data generator and seed. They must not be described as real-world fraud detection accuracy or cross-dataset generalization. IEEE-CIS evaluation is not included unless a compatible external dataset and mapping are separately supplied and evaluated.### Model evaluation results
+
+**Primary evaluation — 3,000 synthetic transactions**
+
+| Metric | Test score |
+|---|---:|
+| Precision | 84.62% |
+| Recall | 55.00% |
+| F1-score | 66.67% |
+| Average Precision (PR-AUC summary) | 58.36% |
+| ROC-AUC | 85.05% |
+
+**Larger-scale experiment — 50,000 synthetic transactions**
+
+| Metric | Test score |
+|---|---:|
+| Precision | 74.03% |
+| Recall | 37.13% |
+| F1-score | 49.46% |
+| Average Precision (PR-AUC summary) | 35.88% |
+| ROC-AUC | 74.69% |
+
+**Note:** These metrics are based on synthetic demonstration labels and do not represent real-world fraud detection performance. The two experiments use separate generated datasets.
 ### Network intelligence example
 
 Using the default 3,000-transaction synthetic dataset, FraudLens identified:
