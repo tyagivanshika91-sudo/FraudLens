@@ -1,4 +1,10 @@
-# FraudLens
+## 🚀 Live Demo
+
+Try the deployed FraudLens application:
+
+**[Open FraudLens Live App](https://fraudlens-vanshika91.streamlit.app/)**
+
+> The live app uses synthetic demonstration data. Do not enter real financial, personal or confidential information.# FraudLens
 
 **AI-Powered Financial Fraud Detection and Investigation Platform**
 
